@@ -4,11 +4,13 @@ const { MAPS } = require('./maps.js');
 const app = express();
 const PUB = path.join(__dirname, 'public');
 app.get('/health', (q, r) => r.send('ok'));
-// Entrega o index.html ORIGINAL sem alterar o arquivo: só acrescenta a tag do /extras.js no fim da página.
-// (Se o extras.js não existir ou falhar, o jogo original continua funcionando normalmente.)
+// Entrega o index.html ORIGINAL sem alterar o arquivo: só acrescenta as tags do /extras.js e do /botmode.js no fim da página.
+// (Se algum deles não existir ou falhar, o jogo original continua funcionando normalmente.)
 app.get(['/', '/index.html'], (q, r, next) => {
   let h; try { h = fs.readFileSync(path.join(PUB, 'index.html'), 'utf8'); } catch (e) { return next(); }
-  if (!h.includes('/extras.js')) { const i = h.lastIndexOf('</body>'), tag = '<script src="/extras.js"></script>'; h = i >= 0 ? h.slice(0, i) + tag + h.slice(i) : h + tag; }
+  // MODO BOTS: antes só o /extras.js era acrescentado; agora também o /botmode.js (botão e seletor do modo contra bots)
+  const tags = ['/extras.js', '/botmode.js'].filter(s => !h.includes(s)).map(s => `<script src="${s}"></script>`).join('');
+  if (tags) { const i = h.lastIndexOf('</body>'); h = i >= 0 ? h.slice(0, i) + tags + h.slice(i) : h + tags; }
   r.set('Cache-Control', 'no-cache'); r.type('html').send(h);
 });
 app.use(express.static(PUB));
@@ -27,7 +29,9 @@ const CFG = {
   scoreKill: 100, scoreAssist: 40,   // pontuação do placar
   matchCoinCapPerDay: 150,           // limite diário de moedas ganhas por objetivos de partida
   botMax: 4,              // bots por sala
-  botGlobalMax: 12,       // bots no servidor inteiro (protege o plano gratuito)
+  soloBotMax: 8,          // MODO BOTS: máximo de bots na sala do modo "Jogar contra bots"
+  soloCounts: [2, 4, 6, 8],          // MODO BOTS: quantidades que o jogador pode escolher
+  botGlobalMax: 24,       // bots no servidor inteiro (protege o plano gratuito). MODO BOTS: era 12; subiu para caber 3 partidas de 8 bots
   maxProfiles: 20000
 };
 // Moedas virtuais (sem dinheiro real). Missões diárias: progresso zera todo dia (fuso de Brasília).
@@ -169,7 +173,8 @@ const cleanName = s => (s || 'Jogador').toString().replace(/[<>&"'`]/g, '').trim
 const humansOf = R => Object.values(R.p).filter(p => !p.bot);
 const score = p => p.k * CFG.scoreKill + p.a * CFG.scoreAssist;
 const matchLimit = R => R.mode === 'team' ? CFG.matchKillsTeam : CFG.matchKillsFFA;
-const roomInfo = R => ({ owner: R.owner, ownerName: R.p[R.owner] ? R.p[R.owner].name : '', bots: R.nb || 0, diff: R.diff, botMax: CFG.botMax, lim: matchLimit(R), mode: R.mode });
+// MODO BOTS: botMax passa a depender da sala (R.botCap) e a sala informa se é do modo contra bots (solo)
+const roomInfo = R => ({ owner: R.owner, ownerName: R.p[R.owner] ? R.p[R.owner].name : '', bots: R.nb || 0, diff: R.diff, botMax: R.botCap || CFG.botMax, lim: matchLimit(R), mode: R.mode, solo: R.solo ? 1 : 0 });
 const pickItem = kind => { const l = CATALOG.filter(i => i.kind === kind); return l[Math.random() * l.length | 0].id; };
 
 // nascimento: escolhe entre os pontos do mapa um dos mais distantes dos inimigos vivos (equilibra o início)
@@ -188,6 +193,7 @@ function respawn(R, q, force) {
 // ======================= TIRO (usado por jogadores e bots) =======================
 function fireShot(R, P, w, yaw, pit) {
   const W = WPN[w], M = MAPS[R.map], o = [P.x, P.y + (P.c ? 1.1 : 1.6), P.z], dmg = new Map(); let tracer = null;
+  R.snd = { x: P.x, z: P.z, t: Date.now(), id: P.id };   // MODO BOTS: último tiro ouvido na sala (os bots "escutam" o barulho; ver pickWp)
   for (let k = 0; k < W.pel; k++) {
     const yy = yaw + (k ? (Math.random() - .5) * 2 * W.spread : 0) + (W.pel === 1 ? (Math.random() - .5) * 2 * W.spread : 0), pp = pit + (k ? (Math.random() - .5) * 2 * W.spread : 0) + (W.pel === 1 ? (Math.random() - .5) * 2 * W.spread : 0);
     const d = [-Math.sin(yy) * Math.cos(pp), Math.sin(pp), -Math.cos(yy) * Math.cos(pp)];
@@ -195,7 +201,7 @@ function fireShot(R, P, w, yaw, pit) {
     if (wall > 0 && d[1] < -1e-6) { const tg = -o[1] / d[1]; if (tg > 0 && tg < wall) wall = tg; }   // chão
     let best = null, bt = wall;
     for (const q of Object.values(R.p)) {
-      if (q === P || q.dead || (R.mode === 'team' && q.team === P.team) || (P.bot && q.bot && R.mode !== 'team')) continue;
+      if (q === P || q.dead || (R.mode === 'team' && q.team === P.team) || (P.bot && q.bot && R.mode !== 'team' && !R.solo)) continue;   // MODO BOTS: na sala solo os bots também atiram uns nos outros
       const h = q.c ? 1.3 : 1.8, t = ray(o, d, [q.x, q.y + h / 2, q.z], [0.8, h, 0.8]); if (t >= 0 && t < bt) { bt = t; best = q; }
     }
     if (best) dmg.set(best, (dmg.get(best) || 0) + W.dmg);
@@ -299,7 +305,12 @@ function pickWp(R, b) {
   const M = MAPS[R.map], hs = Object.values(R.p).filter(q => !q.bot && !q.dead && (R.mode !== 'team' || q.team !== b.team));
   for (let i = 0; i < 12; i++) {
     let x, z;
-    if (hs.length && Math.random() < .5) { const h = hs[Math.random() * hs.length | 0]; x = h.x + rnd(-12, 12); z = h.z + rnd(-12, 12); }   // procura jogadores
+    if (R.solo) {   // MODO BOTS: sem espiar a posição real dos jogadores. Só vai até onde ouviu um tiro recente; senão, rota aleatória
+      const s = R.snd;
+      if (s && s.id !== b.id && Date.now() - s.t < 8000 && Math.hypot(s.x - b.x, s.z - b.z) < 55 && Math.random() < .6) { x = s.x + rnd(-8, 8); z = s.z + rnd(-8, 8); }
+      else { x = rnd(-M.lim + 4, M.lim - 4); z = rnd(-M.lim + 4, M.lim - 4); }
+    }
+    else if (hs.length && Math.random() < .5) { const h = hs[Math.random() * hs.length | 0]; x = h.x + rnd(-12, 12); z = h.z + rnd(-12, 12); }   // procura jogadores
     else { x = rnd(-M.lim + 4, M.lim - 4); z = rnd(-M.lim + 4, M.lim - 4); }
     if (!blockedAt(M, x, z, 0)) return [x, z];
   }
@@ -318,18 +329,18 @@ function addBot(R) {
 function setBots(R, n, diff) {
   R.diff = diff; const bots = Object.values(R.p).filter(p => p.bot); let total = 0;
   for (const c in rooms) total += Object.values(rooms[c].p).filter(p => p.bot).length;
-  n = Math.min(n, CFG.botMax, Math.max(0, CFG.botGlobalMax - (total - bots.length)));
+  n = Math.min(n, R.botCap || CFG.botMax, Math.max(0, CFG.botGlobalMax - (total - bots.length)));   // MODO BOTS: limite por sala (R.botCap) em vez de fixo
   while (bots.length > n) { const b = bots.pop(); clearTimeout(b.respT); delete R.p[b.id]; }
   while (bots.length < n) bots.push(addBot(R));
   R.nb = n; io.to(R.code).emit('feed', n ? `Bots: ${n} (${DIFFN[diff]})` : 'Bots desativados'); io.to(R.code).emit('x:room', roomInfo(R));
 }
 function botThink(R, b, now, dt) {
-  const M = MAPS[R.map], D = DIFF[R.diff] || DIFF.med, A = b.ai; if (b.dead || R.over) return;
+  const M = MAPS[R.map], D = DIFF[R.diff] || DIFF.med, A = b.ai; if (b.dead || R.over || R.paused) return;   // MODO BOTS: R.paused congela os bots enquanto o jogador pausa
   if (b.rl && now >= A.relAt) { b.rl = 0; b.ammo = WMAG[b.w]; }
   if (now - A.perAt > 150) {   // percepção: quem está visível e quem está por perto
     A.perAt = now; let best = null, bd = 1e9, near = null, nd = 1e9;
     for (const q of Object.values(R.p)) {
-      if (q === b || q.dead || (R.mode === 'team' ? q.team === b.team : q.bot)) continue;
+      if (q === b || q.dead || (R.mode === 'team' ? q.team === b.team : (q.bot && !R.solo))) continue;   // MODO BOTS: na sala solo os bots também enxergam outros bots como inimigos
       const dist = Math.hypot(q.x - b.x, q.z - b.z); if (dist < nd) { nd = dist; near = q; }
       if (dist <= D.sight && dist < bd && los(M, b.x, b.y + (b.c ? 1.1 : 1.6), b.z, q.x, q.y + (q.c ? .8 : 1.1), q.z)) { bd = dist; best = q; }
     }
@@ -412,6 +423,19 @@ io.on('connection', sock => {
     if (humansOf(r).length >= r.max) return cb({ ok: false, msg: 'Sala cheia' });
     enter(c, o.name, cb);
   });
+  // MODO BOTS: cria uma sala privada (1 humano, ninguém mais entra) já com N bots. Não usa nem altera as salas multiplayer.
+  sock.on('x:botmatch', (o, cb) => {
+    if (typeof cb !== 'function') return; o = o || {};
+    if (R) return cb({ ok: false, msg: 'Você já está em uma partida' });
+    const n = CFG.soloCounts.includes(+o.n) ? +o.n : CFG.soloCounts[1], diff = DIFF[o.diff] ? o.diff : 'med';
+    let total = 0; for (const k in rooms) total += Object.values(rooms[k].p).filter(p => p.bot).length;
+    if (total + n > CFG.botGlobalMax) return cb({ ok: false, msg: 'Servidor com muitos bots no momento. Tente de novo em instantes ou escolha menos bots.' });
+    const c = code();
+    rooms[c] = { code: c, p: {}, mode: 'ffa', max: 1, map: MAPS[o.map] ? o.map : 'base', owner: null, nb: 0, diff, over: 0, tk: [0, 0], solo: 1, botCap: CFG.soloBotMax, paused: false, snd: null };
+    enter(c, o.name, cb); setBots(R, n, diff);
+  });
+  // MODO BOTS: pausar o jogo no celular congela os bots (só na sala solo, só o dono)
+  sock.on('x:pause', on => { if (R && R.solo && R.owner === sock.id) R.paused = !!on; });
   sock.on('state', s => {
     if (!P || P.dead || !s) return; const L = MAPS[R.map].lim;
     P.x = num(s.x, -L, L); P.z = num(s.z, -L, L); P.y = num(s.y, 0, 8); P.yaw = num(s.yaw, -1e4, 1e4); P.pitch = num(s.pitch, -1.5, 1.5);
@@ -459,7 +483,7 @@ io.on('connection', sock => {
   // ---- bots (só o dono da sala) e latência ----
   sock.on('x:bots', (o, cb) => {
     o = o || {}; if (!R || !P || R.owner !== sock.id) return reply(cb, { ok: false, msg: 'Só o dono da sala controla os bots' });
-    setBots(R, int(o.n, 0, CFG.botMax), DIFF[o.diff] ? o.diff : 'med'); reply(cb, { ok: true });
+    setBots(R, int(o.n, 0, R.botCap || CFG.botMax), DIFF[o.diff] ? o.diff : 'med'); reply(cb, { ok: true });   // MODO BOTS: limite por sala
   });
   sock.on('x:ping', cb => reply(cb, 1));
   sock.on('x:rtt', v => { if (P) P.ping = int(v, 0, 2000); });
@@ -478,3 +502,4 @@ setInterval(() => {
 }, 50);
 
 srv.listen(process.env.PORT || 3000, () => console.log('Servidor rodando'));
+
