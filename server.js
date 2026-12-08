@@ -4,12 +4,13 @@ const { MAPS } = require('./maps.js');
 const app = express();
 const PUB = path.join(__dirname, 'public');
 app.get('/health', (q, r) => r.send('ok'));
-// Entrega o index.html ORIGINAL sem alterar o arquivo: só acrescenta as tags do /extras.js e do /botmode.js no fim da página.
+// Entrega o index.html ORIGINAL sem alterar o arquivo: só acrescenta as tags do /extras.js, /botmode.js e /graphics.js no fim da página.
 // (Se algum deles não existir ou falhar, o jogo original continua funcionando normalmente.)
 app.get(['/', '/index.html'], (q, r, next) => {
   let h; try { h = fs.readFileSync(path.join(PUB, 'index.html'), 'utf8'); } catch (e) { return next(); }
   // MODO BOTS: antes só o /extras.js era acrescentado; agora também o /botmode.js (botão e seletor do modo contra bots)
-  const tags = ['/extras.js', '/botmode.js'].filter(s => !h.includes(s)).map(s => `<script src="${s}"></script>`).join('');
+  // GRÁFICOS: /graphics.js (modelos GLB e visual melhorado) é carregado por último
+  const tags = ['/extras.js', '/botmode.js', '/graphics.js'].filter(s => !h.includes(s)).map(s => `<script src="${s}"></script>`).join('');
   if (tags) { const i = h.lastIndexOf('</body>'); h = i >= 0 ? h.slice(0, i) + tags + h.slice(i) : h + tags; }
   r.set('Cache-Control', 'no-cache'); r.type('html').send(h);
 });
@@ -502,4 +503,3 @@ setInterval(() => {
 }, 50);
 
 srv.listen(process.env.PORT || 3000, () => console.log('Servidor rodando'));
-
