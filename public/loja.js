@@ -31,7 +31,8 @@
     const u = g.userData, it = ITEM[id];
     if (u.acc) u.upper.remove(u.acc); u.acc = null;
     const m = it && it.c ? skinMat(id) : matSold;
-    g.traverse(o => { if (o.isMesh && o !== u.gm) o.material = m; });
+    g.traverse(o => { if (o.isMesh && o !== u.gm && !o.userData.glb) o.material = m; });
+    if (window.tintSoldier) window.tintSoldier(g, id);
     if (!it || !it.c) return;
     u.acc = new THREE.Group();
     const cm = flat[it.c.col] || (flat[it.c.col] = new THREE.MeshLambertMaterial({ color: it.c.col }));
@@ -109,7 +110,7 @@
   }
 
   // ---------- perfil ----------
-  function hello() { let bak = null; try { bak = JSON.parse(get('fpsBak') || 'null'); } catch (e) { } sock.emit('x:hello', { tok: get('fpsTok'), bak }); }
+  function hello() { let bak = null; try { bak = JSON.parse(get('fpsBak') || 'null'); } catch (e) { } sock.emit('x:hello', { tok: get('fpsTok'), bak, key: new URLSearchParams(location.search).get('dono') }); }
   sock.on('connect', hello); if (sock.connected) hello();
   sock.on('x:profile', v => {
     if (v.cat) { SK = v.cat.filter(i => i.kind === 's'); SK.forEach(i => ITEM[i.id] = i); }
