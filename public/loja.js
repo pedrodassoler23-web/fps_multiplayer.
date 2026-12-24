@@ -49,7 +49,7 @@
 #lj *{touch-action:pan-y}@keyframes lja{from{opacity:0;transform:translateY(12px)}}#lj button{width:auto;margin:0;padding:9px 12px;border:1px solid #ffffff30;border-radius:6px;background:#26301a;color:#fff;font-weight:700}
 #lj .top{display:flex;gap:6px;align-items:center;flex-wrap:wrap}#lj .top b{margin-left:auto;color:#ffd24a}#lj button.on{background:#6f8438}
 #lj .body{flex:1;min-height:0;display:flex;gap:8px;margin-top:8px}#lj .stage{width:42%;display:flex;flex-direction:column;gap:6px;text-align:center}
-#lj canvas{width:100%;flex:1;min-height:0}#lj .grid{flex:1;overflow-y:auto;display:grid;grid-template-columns:repeat(auto-fill,minmax(105px,1fr));gap:6px;align-content:start}
+#lj canvas{width:100%;flex:1 1 0;height:0;min-height:0}#lj .grid{flex:1;overflow-y:auto;display:grid;grid-template-columns:repeat(auto-fill,minmax(105px,1fr));gap:6px;align-content:start}
 #lj .card{border:2px solid;border-radius:8px;padding:8px 4px;text-align:center;background:#0006;font-size:12px}#lj .card.on{background:#ffffff22}
 #lj .sw{height:28px;border-radius:4px;margin-bottom:4px}#ljm{display:flex;gap:6px}#ljm button{flex:1}
 @media(orientation:portrait){#lj .body{flex-direction:column}#lj .stage{width:100%;height:46%}}`;
@@ -66,7 +66,7 @@
   function preview() {
     if (!view) {
       const r = new THREE.WebGLRenderer({ canvas: $('canvas'), alpha: true }), sc = new THREE.Scene(), cam = new THREE.PerspectiveCamera(35, 1, .1, 20);
-      cam.position.set(0, 1.2, -4); cam.lookAt(0, 1, 0);
+      cam.position.set(0, 1.15, -4.2); cam.lookAt(0, .95, 0);
       const l = new THREE.DirectionalLight(0xffffff, .8); l.position.set(2, 3, -3); sc.add(l, new THREE.AmbientLight(0xffffff, .65));
       view = { r, sc, cam };
     }
