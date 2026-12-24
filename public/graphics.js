@@ -193,7 +193,7 @@ void main(){ vec3 v=normalize(d); float y=max(v.y,0.);
       reach(S, 'Left', at(-.14, -.18, -.42), at(-.6, -.7, -.1).sub(rs), inv);
       if (u.gm && S.b.RightHand) {
         const k = 1.3; u.gm.scale.setScalar(k);
-        S.b.RightHand.getWorldPosition(d); u.aim.updateWorldMatrix(true, false); u.aim.worldToLocal(d);
+        S.b.RightHand.getWorldPosition(d); u.gm.parent.updateWorldMatrix(true, false); u.gm.parent.worldToLocal(d);
         u.gm.position.set(d.x - .02, d.y + .11 * k, d.z - .06 - .1 * k);
       }
     }
@@ -229,14 +229,19 @@ float ns(vec3 p){ vec3 i=floor(p), f=fract(p); f=f*f*(3.-2.*f);
     g.traverse(o => { if (o.isMesh && o !== u.gm) o.visible = false; });
     const model = THREE.SkeletonUtils.clone(base), root = new THREE.Group(), S = { root, b: {}, rest: {}, mats: [] };
     model.rotation.y = Math.PI; root.add(model); g.add(root);
-    // mede do pé ao topo da cabeça e ajusta para 1,8 m (mesma altura da hitbox)
-    const bone = k => { let f = null; model.traverse(o => { if (!f && o.name.replace(/[^A-Za-z]/g, '').endsWith(k)) f = o; }); return f; };
-    const head = bone('HeadTopEnd'), toe = bone('LeftToeBase');
-    if (head && toe) {
-      g.updateWorldMatrix(true, true);
-      const h = head.getWorldPosition(V()).y - toe.getWorldPosition(V()).y;
-      if (h > .01) { model.scale.multiplyScalar(1.8 / h); g.updateWorldMatrix(true, true); model.position.y -= toe.getWorldPosition(V()).y - g.getWorldPosition(V()).y - .03; }
-    }
+    // mede o corpo como ele é desenhado (vértice a vértice) e ajusta para 1,85 m, pés no chão
+    const measure = () => {
+      g.updateMatrixWorld(true);
+      let lo = Infinity, hi = -Infinity; const v = V();
+      model.traverse(o => {
+        if (!o.isSkinnedMesh) return;
+        const n = o.geometry.attributes.position.count;
+        for (let i = 0; i < n; i += 3) { o.boneTransform(i, v); v.applyMatrix4(o.matrixWorld); if (v.y < lo) lo = v.y; if (v.y > hi) hi = v.y; }
+      });
+      return { lo: lo - g.getWorldPosition(V()).y, h: hi - lo };
+    };
+    let m0 = measure();
+    if (m0.h > .01 && isFinite(m0.h)) { model.scale.multiplyScalar(1.85 / m0.h); m0 = measure(); model.position.y -= m0.lo; }
     model.traverse(o => {
       const n = o.name.replace(/[^A-Za-z]/g, '');
       for (const k of NAMES) if (!S.b[k] && n.endsWith(k)) { S.b[k] = o; S.rest[k] = o.quaternion.clone(); }
