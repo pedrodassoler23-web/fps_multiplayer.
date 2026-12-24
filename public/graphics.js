@@ -160,6 +160,19 @@ void main(){ vec3 v=normalize(d); float y=max(v.y,0.);
     q.setFromUnitVectors(b, d); B.getWorldQuaternion(qw); B.parent.getWorldQuaternion(qp);
     B.quaternion.copy(qp.invert().multiply(q).multiply(qw)); B.updateWorldMatrix(false, true);
   }
+  // braço de dois ossos: leva a mão até o alvo, com o cotovelo apontando para o "pole"
+  function reach(S, side, target, pole, inv) {
+    const A = S.b[side + 'Arm'], F = S.b[side + 'ForeArm'], H = S.b[side + 'Hand']; if (!A || !F || !H) return;
+    const s0 = A.getWorldPosition(V()), e0 = F.getWorldPosition(V()), h0 = H.getWorldPosition(V());
+    const l1 = s0.distanceTo(e0), l2 = e0.distanceTo(h0), n = target.clone().sub(s0);
+    const D = Math.max(Math.abs(l1 - l2) + .001, Math.min(l1 + l2 - .001, n.length())); n.normalize();
+    const c = Math.max(-1, Math.min(1, (l1 * l1 + D * D - l2 * l2) / (2 * l1 * D)));
+    const side_ = pole.clone().addScaledVector(n, -pole.dot(n)).normalize();
+    const elbow = n.clone().multiplyScalar(c * l1).addScaledVector(side_, Math.sqrt(1 - c * c) * l1).add(s0);
+    const hand = n.clone().multiplyScalar(D).add(s0);
+    const u1 = elbow.clone().sub(s0).applyQuaternion(inv), u2 = hand.sub(elbow).applyQuaternion(inv);
+    aim(S, side + 'Arm', side + 'ForeArm', u1.x, u1.y, u1.z); aim(S, side + 'ForeArm', side + 'Hand', u2.x, u2.y, u2.z);
+  }
   function pose(g) {
     const u = g.userData, S = u.glb; g.updateWorldMatrix(true, false); g.getWorldQuaternion(qr);
     S.root.position.y = u.hip.position.y - .92;
@@ -170,12 +183,19 @@ void main(){ vec3 v=normalize(d); float y=max(v.y,0.);
       aim(S, side + 'UpLeg', side + 'Leg', 0, -Math.cos(t), -Math.sin(t));
       aim(S, side + 'Leg', side + 'Foot', 0, -Math.cos(k), -Math.sin(k));
     }
-    aim(S, 'RightArm', 'RightForeArm', .15, -.8, -.35, p); aim(S, 'RightForeArm', 'RightHand', -.3, .05, -1, p);
-    aim(S, 'LeftArm', 'LeftForeArm', .1, -.6, -.75, p); aim(S, 'LeftForeArm', 'LeftHand', .6, .15, -.75, p);
-    if (u.gm && S.b.RightHand) {   // arma maior e presa na mão direita
-      const k = 1.45; u.gm.scale.setScalar(k);
-      S.b.RightHand.getWorldPosition(d); u.aim.updateWorldMatrix(true, false); u.aim.worldToLocal(d);
-      u.gm.position.set(d.x, d.y + .12 * k, d.z - .12 * k);
+    const rs = V(), ls = V(), inv = qr.clone().invert();
+    if (S.b.RightArm && S.b.LeftArm) {
+      S.b.RightArm.updateWorldMatrix(true, false); S.b.LeftArm.updateWorldMatrix(true, false);
+      S.b.RightArm.getWorldPosition(rs); S.b.LeftArm.getWorldPosition(ls);
+      // pontos da arma, medidos a partir do ombro direito e inclinados junto com a mira
+      const at = (x, y, z) => V().set(x, y, z).applyAxisAngle(X, p).applyQuaternion(qr).add(rs);
+      reach(S, 'Right', at(-.1, -.24, -.16), at(.25, -.7, .15).sub(rs), inv);
+      reach(S, 'Left', at(-.14, -.18, -.42), at(-.6, -.7, -.1).sub(rs), inv);
+      if (u.gm && S.b.RightHand) {
+        const k = 1.3; u.gm.scale.setScalar(k);
+        S.b.RightHand.getWorldPosition(d); u.aim.updateWorldMatrix(true, false); u.aim.worldToLocal(d);
+        u.gm.position.set(d.x - .02, d.y + .11 * k, d.z - .06 - .1 * k);
+      }
     }
   }
   // camuflagem calculada no próprio material (o modelo não tem texturas)
