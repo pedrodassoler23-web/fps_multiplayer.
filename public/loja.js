@@ -33,7 +33,7 @@
     const m = it && it.c ? skinMat(id) : matSold;
     g.traverse(o => { if (o.isMesh && o !== u.gm && !o.userData.glb) o.material = m; });
     if (window.tintSoldier) window.tintSoldier(g, id);
-    if (!it || !it.c) return;
+    if (!it || !it.c || u.glb) return;   // no soldado 3D a skin é a camuflagem, sem blocos
     u.acc = new THREE.Group();
     const cm = flat[it.c.col] || (flat[it.c.col] = new THREE.MeshLambertMaterial({ color: it.c.col }));
     it.c.acc.forEach(a => ACC[a].forEach(p => { const me = new THREE.Mesh(new THREE.BoxGeometry(p[0], p[1], p[2]), cm); me.position.set(p[3], p[4], p[5]); u.acc.add(me); }));
