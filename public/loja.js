@@ -59,6 +59,7 @@
     cfg.insertAdjacentHTML('beforebegin', '<div id="ljm"><button data-t="loja">🛒 LOJA</button><button data-t="col">🎖 COLEÇÃO</button><button data-t="coin">🪙 MOEDAS</button></div>');
     document.querySelectorAll('#ljm button').forEach(b => b.onclick = () => open(b.dataset.t));
   }
+  if (document.getElementById('mside')) { const d = document.querySelector('#ljm [data-t=loja]'); if (d) d.style.setProperty('display', 'none', 'important'); }   // o menu já tem o botão Loja
   root.querySelectorAll('.top button').forEach(b => b.onclick = () => b.dataset.t === 'x' ? root.style.display = 'none' : open(b.dataset.t));
 
   function preview() {
