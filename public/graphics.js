@@ -136,7 +136,7 @@ void main(){ vec3 v=normalize(d); float y=max(v.y,0.);
   'use strict';
   if (typeof makeSoldier !== 'function' || typeof poseOther !== 'function') return;
   let base = null; const SKC = {};
-  sock.on('x:profile', v => { if (v && v.cat) v.cat.forEach(i => { if (i.kind === 's' && i.c) SKC[i.id] = i.c.base; }); });
+  sock.on('x:profile', v => { if (v && v.cat) v.cat.forEach(i => { if (i.kind === 's' && i.c) SKC[i.id] = i.c; }); });
   const credit = document.createElement('div');
   credit.style.cssText = 'font-size:10px;opacity:.6;text-align:center';
   credit.textContent = 'Soldado 3D: BAMEN (sketchfab.com/bamenwo05), CC BY 4.0, modificado';
@@ -173,22 +173,51 @@ void main(){ vec3 v=normalize(d); float y=max(v.y,0.);
     aim(S, 'RightArm', 'RightForeArm', .15, -.8, -.35, p); aim(S, 'RightForeArm', 'RightHand', -.3, .05, -1, p);
     aim(S, 'LeftArm', 'LeftForeArm', .1, -.6, -.75, p); aim(S, 'LeftForeArm', 'LeftHand', .6, .15, -.75, p);
   }
+  // camuflagem calculada no próprio material (o modelo não tem texturas)
+  function camo(m) {
+    const un = { k1: { value: new THREE.Color() }, k2: { value: new THREE.Color() }, camoOn: { value: 0 } };
+    m.userData.un = un;
+    m.onBeforeCompile = sh => {
+      Object.assign(sh.uniforms, un);
+      sh.vertexShader = 'varying vec3 vP;\n' + sh.vertexShader.replace('#include <begin_vertex>', '#include <begin_vertex>\n vP = position;');
+      sh.fragmentShader = `varying vec3 vP; uniform vec3 k1, k2; uniform float camoOn;
+float hs(vec3 p){ return fract(sin(dot(p,vec3(12.9,78.2,37.7)))*43758.5); }
+float ns(vec3 p){ vec3 i=floor(p), f=fract(p); f=f*f*(3.-2.*f);
+ return mix(mix(mix(hs(i),hs(i+vec3(1,0,0)),f.x),mix(hs(i+vec3(0,1,0)),hs(i+vec3(1,1,0)),f.x),f.y), mix(mix(hs(i+vec3(0,0,1)),hs(i+vec3(1,0,1)),f.x),mix(hs(i+vec3(0,1,1)),hs(i+vec3(1,1,1)),f.x),f.y), f.z); }
+` + sh.fragmentShader.replace('#include <color_fragment>', `#include <color_fragment>
+ if (camoOn > .5) { diffuseColor.rgb = mix(diffuseColor.rgb, k1, step(.55, ns(vP*13.))); diffuseColor.rgb = mix(diffuseColor.rgb, k2, step(.62, ns(vP*19.+7.))); diffuseColor.rgb *= .9 + .2*ns(vP*90.); }`);
+    };
+  }
+  const RECRUTA = { base: '#565f3a', blobs: ['#333b22', '#8a805a'] };
   window.tintSoldier = function (g, id) {
     const S = g.userData.glb; if (!S) return;
-    S.cloth.forEach(m => { m.color.copy(m.userData.orig); if (SKC[id]) m.color.set(SKC[id]); });
+    const c = SKC[id] || RECRUTA, team = g.userData.col, isTeam = team === 0xe03030 || team === 0x3060e0;
+    S.mats.forEach(m => {
+      const n = m.userData.name; m.color.copy(m.userData.orig); m.emissive.setHex(0);
+      if (/fabric|clothes/i.test(n)) { m.color.set(c.base); m.userData.un.k1.value.set(c.blobs[0]); m.userData.un.k2.value.set(c.blobs[1] || c.base); m.userData.un.camoOn.value = 1; }
+      else if (/armor|elements/i.test(n)) { m.color.set(c.blobs[0]).multiplyScalar(.85); if (isTeam && /armor/i.test(n)) m.color.lerp(new THREE.Color(team), .6); }
+      else if (/glass/i.test(n) && c.col !== undefined) { m.color.set(c.col); m.emissive.set(c.col).multiplyScalar(.5); }
+    });
   };
   function attach(g, col) {
     const u = g.userData; if (!base || u.glb) return;
-    g.traverse(o => { if (o.isMesh && o !== u.gm && !(u.acc && o.parent === u.acc)) o.visible = false; });
-    const model = THREE.SkeletonUtils.clone(base), root = new THREE.Group(), S = { root, b: {}, rest: {}, cloth: [] };
-    model.rotation.y = Math.PI; model.scale.setScalar(.9); root.add(model); g.add(root);
+    g.traverse(o => { if (o.isMesh && o !== u.gm) o.visible = false; });
+    const model = THREE.SkeletonUtils.clone(base), root = new THREE.Group(), S = { root, b: {}, rest: {}, mats: [] };
+    model.rotation.y = Math.PI; root.add(model); g.add(root);
+    // mede do pé ao topo da cabeça e ajusta para 1,8 m (mesma altura da hitbox)
+    const bone = k => { let f = null; model.traverse(o => { if (!f && o.name.replace(/[^A-Za-z]/g, '').endsWith(k)) f = o; }); return f; };
+    const head = bone('HeadTopEnd'), toe = bone('LeftToeBase');
+    if (head && toe) {
+      g.updateWorldMatrix(true, true);
+      const h = head.getWorldPosition(V()).y - toe.getWorldPosition(V()).y;
+      if (h > .01) { model.scale.multiplyScalar(1.8 / h); g.updateWorldMatrix(true, true); model.position.y -= toe.getWorldPosition(V()).y - g.getWorldPosition(V()).y - .03; }
+    }
     model.traverse(o => {
       const n = o.name.replace(/[^A-Za-z]/g, '');
       for (const k of NAMES) if (!S.b[k] && n.endsWith(k)) { S.b[k] = o; S.rest[k] = o.quaternion.clone(); }
       if (!o.isMesh) return;
       const src = o.material, name = src.name || '', m = new THREE.MeshLambertMaterial({ color: src.color.clone().convertLinearToSRGB(), skinning: true });
-      if (/armor/i.test(name) && col !== undefined) m.color.lerp(new THREE.Color(col), .6);   // cor da equipe no colete
-      m.userData.orig = m.color.clone(); if (/fabric|clothes/i.test(name)) S.cloth.push(m);
+      m.userData.orig = m.color.clone(); m.userData.name = name; if (/fabric|clothes/i.test(name)) camo(m); S.mats.push(m);
       o.material = m; o.userData.glb = 1; o.frustumCulled = false; o.castShadow = true;
     });
     u.glb = S; u.col = col; window.tintSoldier(g, u.sk); pose(g);
@@ -197,3 +226,4 @@ void main(){ vec3 v=normalize(d); float y=max(v.y,0.);
   window.makeSoldier = function (col, name) { const g = make(col, name); g.userData.col = col; try { attach(g, col); } catch (e) { console.warn(e); } return g; };
   window.poseOther = function (g, dt, t) { po(g, dt, t); try { if (!g.userData.glb) attach(g, g.userData.col); if (g.userData.glb && g.visible) pose(g); } catch (e) { console.warn(e); } };
 })();
+ 
