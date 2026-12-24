@@ -172,6 +172,11 @@ void main(){ vec3 v=normalize(d); float y=max(v.y,0.);
     }
     aim(S, 'RightArm', 'RightForeArm', .15, -.8, -.35, p); aim(S, 'RightForeArm', 'RightHand', -.3, .05, -1, p);
     aim(S, 'LeftArm', 'LeftForeArm', .1, -.6, -.75, p); aim(S, 'LeftForeArm', 'LeftHand', .6, .15, -.75, p);
+    if (u.gm && S.b.RightHand) {   // arma maior e presa na mão direita
+      const k = 1.45; u.gm.scale.setScalar(k);
+      S.b.RightHand.getWorldPosition(d); u.aim.updateWorldMatrix(true, false); u.aim.worldToLocal(d);
+      u.gm.position.set(d.x, d.y + .12 * k, d.z - .12 * k);
+    }
   }
   // camuflagem calculada no próprio material (o modelo não tem texturas)
   function camo(m) {
@@ -226,4 +231,3 @@ float ns(vec3 p){ vec3 i=floor(p), f=fract(p); f=f*f*(3.-2.*f);
   window.makeSoldier = function (col, name) { const g = make(col, name); g.userData.col = col; try { attach(g, col); } catch (e) { console.warn(e); } return g; };
   window.poseOther = function (g, dt, t) { po(g, dt, t); try { if (!g.userData.glb) attach(g, g.userData.col); if (g.userData.glb && g.visible) pose(g); } catch (e) { console.warn(e); } };
 })();
- 
