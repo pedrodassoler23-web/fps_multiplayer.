@@ -130,3 +130,70 @@ void main(){ vec3 v=normalize(d); float y=max(v.y,0.);
   const cache = [];
   window.gunGeo3 = i => cache[i] || (cache[i] = mergeGeos(NEW[i].map(p => part(geo(p), p[3], p[4], p[5], p[6], 0))));
 })();
+
+/* Soldado 3D: "FREE [Military Soldier] RIGGED" por BAMEN (sketchfab.com/bamenwo05), licença CC BY 4.0. Pose e cores alteradas. */
+(function () {
+  'use strict';
+  if (typeof makeSoldier !== 'function' || typeof poseOther !== 'function') return;
+  let base = null; const SKC = {};
+  sock.on('x:profile', v => { if (v && v.cat) v.cat.forEach(i => { if (i.kind === 's' && i.c) SKC[i.id] = i.c.base; }); });
+  const credit = document.createElement('div');
+  credit.style.cssText = 'font-size:10px;opacity:.6;text-align:center';
+  credit.textContent = 'Soldado 3D: BAMEN (sketchfab.com/bamenwo05), CC BY 4.0, modificado';
+  const msg = document.getElementById('msg'); if (msg) msg.after(credit);
+
+  const load = src => new Promise((ok, no) => { const s = document.createElement('script'); s.src = src; s.onload = ok; s.onerror = no; document.head.appendChild(s); });
+  const CDN = 'https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/';
+  Promise.all([load(CDN + 'loaders/GLTFLoader.js'), load(CDN + 'utils/SkeletonUtils.js')])
+    .then(() => new THREE.GLTFLoader().load('/soldado.glb', g => { base = g.scene; }, undefined, e => console.warn('soldado.glb não carregou', e)))
+    .catch(() => console.warn('Carregador 3D indisponível: mantendo o soldado simples'));
+
+  const NAMES = ['Spine', 'LeftArm', 'LeftForeArm', 'LeftHand', 'RightArm', 'RightForeArm', 'RightHand', 'LeftUpLeg', 'LeftLeg', 'LeftFoot', 'RightUpLeg', 'RightLeg', 'RightFoot', 'Neck'];
+  const V = () => new THREE.Vector3(), Q = () => new THREE.Quaternion();
+  const a = V(), b = V(), d = V(), q = Q(), qw = Q(), qp = Q(), qr = Q(), X = new THREE.Vector3(1, 0, 0);
+  // aponta o osso na direção desejada (no referencial do soldado), sem depender dos eixos do modelo
+  function aim(S, bone, child, x, y, z, tilt) {
+    const B = S.b[bone], C = S.b[child]; if (!B || !C) return;
+    B.quaternion.copy(S.rest[bone]); B.updateWorldMatrix(true, true);
+    d.set(x, y, z).normalize(); if (tilt) d.applyAxisAngle(X, tilt); d.applyQuaternion(qr);
+    B.getWorldPosition(a); C.getWorldPosition(b); b.sub(a).normalize();
+    q.setFromUnitVectors(b, d); B.getWorldQuaternion(qw); B.parent.getWorldQuaternion(qp);
+    B.quaternion.copy(qp.invert().multiply(q).multiply(qw)); B.updateWorldMatrix(false, true);
+  }
+  function pose(g) {
+    const u = g.userData, S = u.glb; g.updateWorldMatrix(true, false); g.getWorldQuaternion(qr);
+    S.root.position.y = u.hip.position.y - .92;
+    const lean = u.upper.rotation.x, p = u.aim.rotation.x + lean;
+    aim(S, 'Spine', 'Neck', 0, 1, 0, lean);
+    for (const [side, l] of [['Right', u.lR], ['Left', u.lL]]) {
+      const t = l.th.rotation.x, k = t + l.kn.rotation.x;
+      aim(S, side + 'UpLeg', side + 'Leg', 0, -Math.cos(t), -Math.sin(t));
+      aim(S, side + 'Leg', side + 'Foot', 0, -Math.cos(k), -Math.sin(k));
+    }
+    aim(S, 'RightArm', 'RightForeArm', .15, -.8, -.35, p); aim(S, 'RightForeArm', 'RightHand', -.3, .05, -1, p);
+    aim(S, 'LeftArm', 'LeftForeArm', .1, -.6, -.75, p); aim(S, 'LeftForeArm', 'LeftHand', .6, .15, -.75, p);
+  }
+  window.tintSoldier = function (g, id) {
+    const S = g.userData.glb; if (!S) return;
+    S.cloth.forEach(m => { m.color.copy(m.userData.orig); if (SKC[id]) m.color.set(SKC[id]); });
+  };
+  function attach(g, col) {
+    const u = g.userData; if (!base || u.glb) return;
+    g.traverse(o => { if (o.isMesh && o !== u.gm && !(u.acc && o.parent === u.acc)) o.visible = false; });
+    const model = THREE.SkeletonUtils.clone(base), root = new THREE.Group(), S = { root, b: {}, rest: {}, cloth: [] };
+    model.rotation.y = Math.PI; model.scale.setScalar(.9); root.add(model); g.add(root);
+    model.traverse(o => {
+      const n = o.name.replace(/[^A-Za-z]/g, '');
+      for (const k of NAMES) if (!S.b[k] && n.endsWith(k)) { S.b[k] = o; S.rest[k] = o.quaternion.clone(); }
+      if (!o.isMesh) return;
+      const src = o.material, name = src.name || '', m = new THREE.MeshLambertMaterial({ color: src.color.clone().convertLinearToSRGB(), skinning: true });
+      if (/armor/i.test(name) && col !== undefined) m.color.lerp(new THREE.Color(col), .6);   // cor da equipe no colete
+      m.userData.orig = m.color.clone(); if (/fabric|clothes/i.test(name)) S.cloth.push(m);
+      o.material = m; o.userData.glb = 1; o.frustumCulled = false; o.castShadow = true;
+    });
+    u.glb = S; u.col = col; window.tintSoldier(g, u.sk); pose(g);
+  }
+  const make = window.makeSoldier, po = window.poseOther;
+  window.makeSoldier = function (col, name) { const g = make(col, name); g.userData.col = col; try { attach(g, col); } catch (e) { console.warn(e); } return g; };
+  window.poseOther = function (g, dt, t) { po(g, dt, t); try { if (!g.userData.glb) attach(g, g.userData.col); if (g.userData.glb && g.visible) pose(g); } catch (e) { console.warn(e); } };
+})();
