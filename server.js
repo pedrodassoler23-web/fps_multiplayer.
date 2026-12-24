@@ -1,6 +1,7 @@
 const express = require('express'), http = require('http'), fs = require('fs'), path = require('path'), crypto = require('crypto');
 const { Server } = require('socket.io');
 const { MAPS } = require('./maps.js');
+const { SKINS, remote } = require('./skins.js');
 const app = express();
 const PUB = path.join(__dirname, 'public');
 app.get('/health', (q, r) => r.send('ok'));
@@ -11,7 +12,7 @@ app.get(['/', '/index.html'], (q, r, next) => {
   // MODO BOTS: antes só o /extras.js era acrescentado; agora também o /botmode.js (botão e seletor do modo contra bots)
   // GRÁFICOS: /graphics.js (modelos GLB e visual melhorado)
   // MENU: /menu.js fica por último para enxergar o que o extras.js e o botmode.js injetarem
-  const tags = ['/extras.js', '/botmode.js', '/graphics.js', '/menu.js'].filter(s => !h.includes(s)).map(s => `<script src="${s}"></script>`).join('');
+  const tags = ['/extras.js', '/botmode.js', '/graphics.js', '/menu.js', '/loja.js'].filter(s => !h.includes(s)).map(s => `<script src="${s}"></script>`).join('');
   if (tags) { const i = h.lastIndexOf('</body>'); h = i >= 0 ? h.slice(0, i) + tags + h.slice(i) : h + tags; }
   r.set('Cache-Control', 'no-cache'); r.type('html').send(h);
 });
@@ -37,20 +38,9 @@ const CFG = {
   maxProfiles: 20000
 };
 // Moedas virtuais (sem dinheiro real). Missões diárias: progresso zera todo dia (fuso de Brasília).
-const MISSIONS = [
-  { id: 'k10', text: 'Elimine 10 inimigos', s: 'k', goal: 10, reward: 40 },
-  { id: 'k25', text: 'Elimine 25 inimigos', s: 'k', goal: 25, reward: 100 },
-  { id: 'a5', text: 'Faça 5 assistências', s: 'a', goal: 5, reward: 40 },
-  { id: 'm3', text: 'Jogue 3 partidas', s: 'm', goal: 3, reward: 60 },
-  { id: 'w1', text: 'Vença 1 partida', s: 'w', goal: 1, reward: 80 },
-  { id: 'ks3', text: '3 eliminações com a sniper', s: 'ks', goal: 3, reward: 50 }
-];
-// Objetivos de partida: pagos automaticamente ao fim de cada partida (respeitando o limite diário acima)
-const MATCH_OBJ = [
-  { id: 'k5', text: '5 eliminações na partida', s: 'k', goal: 5, reward: 15 },
-  { id: 'a2', text: '2 assistências na partida', s: 'a', goal: 2, reward: 10 },
-  { id: 'win', text: 'Vencer a partida', s: 'win', goal: 1, reward: 30 }
-];
+// Moedas só vêm do multiplayer online (ver onKill e endMatch)
+const COIN = { win: 100, loss: 30, kill: 5, mvp: 50 };
+const MISSIONS = [], MATCH_OBJ = [];
 // Itens: price>0 = comprável; req = desbloqueio grátis ao atingir a meta (s: k eliminações, m partidas, w vitórias, a assistências)
 // São só visuais: não mudam dano, precisão nem velocidade.
 const CATALOG = [
@@ -69,6 +59,7 @@ const CATALOG = [
   { id: 'o_night', kind: 'o', name: 'Noturno', price: 250, c: { base: '#1f2430', blobs: ['#2a3042', '#12151d', '#343c52', '#0b0d12'], sleeve: 0x2a3042 } },
   { id: 'o_elite', kind: 'o', name: 'Elite', price: 600, c: { base: '#3b3320', blobs: ['#d4a017', '#8a6a10', '#5a4a18', '#f0d060'], sleeve: 0x8a6a10 } }
 ];
+CATALOG.push(...SKINS);
 // Armas (o servidor é quem manda no dano e na cadência): dano por projétil, ms entre tiros, projéteis, dispersão (rad)
 const WPN = [
   { dmg: 25, rate: 160, pel: 1, spread: 0 },      // 0 pistola
@@ -98,13 +89,13 @@ const int = (v, lo = 0, hi = 1e9) => { v = Math.floor(+v); return Number.isFinit
 const rnd = (a, b) => a + Math.random() * (b - a);
 const dayKey = () => new Date(Date.now() - 3 * 3600e3).toISOString().slice(0, 10);
 const newDay = () => ({ key: dayKey(), k: 0, a: 0, m: 0, w: 0, ks: 0, mc: 0, claimed: {} });
-const newProf = () => ({ coins: 0, owned: ['w_default', 'o_default'], eq: { w: 'w_default', o: 'o_default' }, st: { k: 0, d: 0, a: 0, m: 0, w: 0 }, day: newDay(), seen: Date.now() });
+const newProf = () => ({ coins: 0, owned: ['w_default', 'o_default', 's_default'], eq: { w: 'w_default', o: 'o_default', s: 's_default' }, st: { k: 0, d: 0, a: 0, m: 0, w: 0 }, day: newDay(), seen: Date.now() });
 const rollDay = p => { if (p.day.key !== dayKey()) p.day = newDay(); };
 function cleanProf(o) {   // aceita só campos conhecidos e valores válidos (usado ao carregar o arquivo e ao restaurar backup)
   const p = newProf(); if (!o || typeof o !== 'object') return p;
   p.coins = int(o.coins);
   if (Array.isArray(o.owned)) for (const id of o.owned) if (typeof id === 'string' && ITEM[id] && !p.owned.includes(id)) p.owned.push(id);
-  if (o.eq && typeof o.eq === 'object') for (const k of ['w', 'o']) { const id = o.eq[k]; if (typeof id === 'string' && ITEM[id] && ITEM[id].kind === k && p.owned.includes(id)) p.eq[k] = id; }
+  if (o.eq && typeof o.eq === 'object') for (const k of ['w', 'o', 's']) { const id = o.eq[k]; if (typeof id === 'string' && ITEM[id] && ITEM[id].kind === k && p.owned.includes(id)) p.eq[k] = id; }
   if (o.st && typeof o.st === 'object') for (const k of ['k', 'd', 'a', 'm', 'w']) p.st[k] = int(o.st[k]);
   if (o.day && typeof o.day === 'object' && o.day.key === dayKey()) {
     for (const k of ['k', 'a', 'm', 'w', 'ks', 'mc']) p.day[k] = int(o.day[k]);
@@ -122,14 +113,26 @@ try {
   }
 } catch (e) { }
 if (!DB.secret) { DB.secret = crypto.randomBytes(24).toString('hex'); dirty = true; }
-const SECRET = process.env.SAVE_SECRET || DB.secret;
+let SECRET = process.env.SAVE_SECRET || DB.secret;
+let pending = false;
+async function flush() {
+  if (!remote || !pending) return; pending = false;
+  try { await remote.save(JSON.stringify(DB)); } catch (e) { pending = true; console.log('Banco: falha ao salvar:', e.message); }
+}
+setInterval(flush, 10000);
+async function loadRemote() {
+  if (!remote) return console.log('AVISO: sem banco externo, moedas e skins podem se perder.');
+  const raw = await remote.load(); if (!raw) { pending = true; return; }
+  const j = JSON.parse(raw); DB.secret = j.secret || DB.secret; SECRET = process.env.SAVE_SECRET || DB.secret;
+  for (const t in j.players) { const p = cleanProf(j.players[t]); p.seen = j.players[t].seen; if (!DB.players[t]) nProf++; DB.players[t] = p; }
+}
 function saveNow() {
-  if (!dirty) return; dirty = false;
+  if (!dirty) return; dirty = false; pending = true;
   try { fs.mkdirSync(DATA_DIR, { recursive: true }); const tmp = FILE + '.tmp'; fs.writeFileSync(tmp, JSON.stringify(DB)); fs.renameSync(tmp, FILE); }
   catch (e) { dirty = true; if (!warned) { warned = true; console.log('Não foi possível salvar os perfis:', e.message); } }
 }
 setInterval(saveNow, 5000);
-for (const sg of ['SIGTERM', 'SIGINT']) process.on(sg, () => { saveNow(); process.exit(0); });
+for (const sg of ['SIGTERM', 'SIGINT']) process.on(sg, () => { saveNow(); flush().finally(() => process.exit(0)); });
 // Cópia assinada do perfil (guardada no aparelho): se o servidor perder o arquivo (plano gratuito), o perfil volta
 // sem permitir edição, porque só o servidor conhece o segredo da assinatura.
 const sign = s => crypto.createHmac('sha256', SECRET).update(s).digest('hex');
@@ -230,6 +233,7 @@ function onKill(R, P, q, w) {
   q.dm.clear();
   io.to(R.code).emit('feed', `${P.name} eliminou ${q.name}`);
   for (const a of assists) { a.a++; if (!a.bot) { addStat(a, 'a'); afterStats(a); } }
+  if (!P.bot && !q.bot && P.prof) P.prof.coins += COIN.kill;   // abate de bot não vale moeda
   if (!P.bot) { addStat(P, 'k'); if (w === 4 && P.prof) { rollDay(P.prof); P.prof.day.ks++; } afterStats(P); }
   if (!q.bot) { addStat(q, 'd'); afterStats(q); }
   q.respT = setTimeout(() => respawn(R, q), CFG.respawn);
@@ -248,16 +252,16 @@ function endMatch(R, w) {
   const rows = all.map(p => ({ n: p.name, t: p.team, k: p.k, d: p.d, a: p.a, sc: score(p), b: p.bot ? 1 : 0 })).sort((x, y) => y.sc - x.sc);
   const title = R.mode === 'team' ? (w.team === 0 ? 'EQUIPE VERMELHA VENCEU' : 'EQUIPE AZUL VENCEU') : `${w.p.name} VENCEU`;
   io.to(R.code).emit('x:end', { title, rows, ms: CFG.intermission, mode: R.mode });
+  const mvp = all.slice().sort((x, y) => score(y) - score(x))[0];
   for (const p of humansOf(R)) {
     const win = R.mode === 'team' ? p.team === w.team : p === w.p;
     if (!p.prof) { io.to(p.id).emit('x:reward', { win, coins: 0, lines: [], msg: 'Perfil não carregado: sem recompensas.' }); continue; }
-    if (all.length < 2 || now - p.since < CFG.minPlayMs) { io.to(p.id).emit('x:reward', { win, coins: 0, lines: [], msg: `Jogue pelo menos ${Math.round(CFG.minPlayMs / 1000)} s na partida para contar.` }); continue; }
+    if (R.solo || humansOf(R).length < 2 || now - p.since < CFG.minPlayMs) { io.to(p.id).emit('x:reward', { win, coins: 0, lines: [], msg: `Jogue pelo menos ${Math.round(CFG.minPlayMs / 1000)} s na partida para contar.` }); continue; }
     addStat(p, 'm'); if (win) addStat(p, 'w');
-    let gain = 0; const lines = [], st = { k: p.k, a: p.a, win: win ? 1 : 0 };
-    for (const ob of MATCH_OBJ) if ((st[ob.s] || 0) >= ob.goal) { gain += ob.reward; lines.push(`${ob.text}: +${ob.reward}`); }
-    rollDay(p.prof); const left = Math.max(0, CFG.matchCoinCapPerDay - p.prof.day.mc), paid = Math.min(gain, left);
-    p.prof.day.mc += paid; p.prof.coins += paid; dirty = true;
-    io.to(p.id).emit('x:reward', { win, coins: paid, lines, msg: paid < gain ? 'Limite diário de moedas por partidas atingido.' : '' });
+    const lines = [win ? 'Vitória +' + COIN.win : 'Derrota +' + COIN.loss]; let gain = win ? COIN.win : COIN.loss;
+    if (p === mvp && score(p) > 0) { gain += COIN.mvp; lines.push('MVP +' + COIN.mvp); }
+    p.prof.coins += gain; dirty = true;
+    io.to(p.id).emit('x:reward', { win, coins: gain, lines, msg: '' });
     afterStats(p);
   }
   setTimeout(() => newRound(R), CFG.intermission);
@@ -406,7 +410,7 @@ io.on('connection', sock => {
     R = rooms[c]; const M = MAPS[R.map], all = Object.values(R.p);
     const team = R.mode === 'team' ? (all.filter(p => p.team === 0).length <= all.filter(p => p.team === 1).length ? 0 : 1) : -1;
     P = { id: sock.id, room: c, name: cleanName(name), team, x: 0, y: 0, z: 0, yaw: 0, pitch: 0, c: 0, w: 0, rl: 0, hp: 100, k: 0, d: 0, a: 0, last: 0, dead: false, dm: new Map(), ping: 0, since: Date.now(), sess: sock.data.sess, tok: sock.data.tok || '', prof: sock.data.prof || null };
-    P.ws = P.prof ? P.prof.eq.w : 'w_default'; P.oc = P.prof ? P.prof.eq.o : 'o_default';
+    P.ws = P.prof ? P.prof.eq.w : 'w_default'; P.oc = P.prof ? P.prof.eq.o : 'o_default'; P.sk = P.prof ? P.prof.eq.s : 's_default';
     const sp = spawnFor(R, P); P.x = sp[0]; P.z = sp[1];
     R.p[sock.id] = P; sock.join(c); if (!R.owner || !R.p[R.owner]) R.owner = sock.id;
     cb({ ok: true, code: c, id: sock.id, mode: R.mode, max: R.max, x: P.x, z: P.z, team, map: R.map, mapName: M.name, theme: M.theme, lim: M.lim, boxes: M.boxes, decor: M.decor, trees: M.trees, fires: M.fires });
@@ -458,7 +462,7 @@ io.on('connection', sock => {
     let tok = typeof o.tok === 'string' && /^[a-f0-9]{32}$/.test(o.tok) ? o.tok : crypto.randomBytes(16).toString('hex'), p = DB.players[tok];
     if (!p) { if (nProf >= CFG.maxProfiles) return; p = readBak(tok, o.bak) || newProf(); DB.players[tok] = p; nProf++; }
     p.seen = Date.now(); rollDay(p); checkUnlocks(p); dirty = true; sock.data.tok = tok; sock.data.prof = p;
-    if (P && !P.bot) { P.tok = tok; P.prof = p; P.sess = sock.data.sess; P.ws = p.eq.w; P.oc = p.eq.o; }
+    if (P && !P.bot) { P.tok = tok; P.prof = p; P.sess = sock.data.sess; P.ws = p.eq.w; P.oc = p.eq.o; P.sk = p.eq.s; }
     sock.emit('x:profile', profView(tok, p, true, sock.data.sess));
   });
   sock.on('x:buy', (o, cb) => {
@@ -471,9 +475,9 @@ io.on('connection', sock => {
   });
   sock.on('x:equip', (o, cb) => {
     const p = sock.data.prof; o = o || {}; if (!p) return reply(cb, { ok: false, msg: 'Perfil indisponível' });
-    const kind = o.kind === 'o' ? 'o' : 'w', id = typeof o.id === 'string' ? o.id : (kind === 'w' ? 'w_default' : 'o_default'), it = ITEM[id];   // sem id = desequipar (volta ao padrão)
+    const kind = o.kind === 'o' || o.kind === 's' ? o.kind : 'w', id = typeof o.id === 'string' ? o.id : kind + '_default', it = ITEM[id];   // sem id = desequipar (volta ao padrão)
     if (!it || it.kind !== kind || !p.owned.includes(id)) return reply(cb, { ok: false, msg: 'Item não desbloqueado' });
-    p.eq[kind] = id; if (P && !P.bot) { P.ws = p.eq.w; P.oc = p.eq.o; } push(); reply(cb, { ok: true });
+    p.eq[kind] = id; if (P && !P.bot) { P.ws = p.eq.w; P.oc = p.eq.o; P.sk = p.eq.s; } push(); reply(cb, { ok: true });
   });
   sock.on('x:claim', (o, cb) => {
     const p = sock.data.prof, m = o && typeof o.id === 'string' ? MISSION[o.id] : null;
@@ -500,7 +504,8 @@ io.on('connection', sock => {
 });
 
 setInterval(() => {
-  for (const c in rooms) io.to(c).emit('snap', Object.values(rooms[c].p).map(p => ({ id: p.id, n: p.name, t: p.team, x: p.x, y: p.y, z: p.z, r: p.yaw, pt: p.pitch, c: p.c, w: p.w, rl: p.rl, hp: p.hp, k: p.k, d: p.d, a: p.a, sc: score(p), pg: p.ping, b: p.bot ? 1 : 0, ws: p.ws, oc: p.oc })));
+  for (const c in rooms) io.to(c).emit('snap', Object.values(rooms[c].p).map(p => ({ id: p.id, n: p.name, sk: p.sk, t: p.team, x: p.x, y: p.y, z: p.z, r: p.yaw, pt: p.pitch, c: p.c, w: p.w, rl: p.rl, hp: p.hp, k: p.k, d: p.d, a: p.a, sc: score(p), pg: p.ping, b: p.bot ? 1 : 0, ws: p.ws, oc: p.oc })));
 }, 50);
 
-srv.listen(process.env.PORT || 3000, () => console.log('Servidor rodando'));
+loadRemote().then(() => srv.listen(process.env.PORT || 3000, () => console.log('Servidor rodando')))
+  .catch(e => { console.log('Banco indisponível, reinicie:', e.message); process.exit(1); });
