@@ -50,3 +50,44 @@ void main(){ vec3 v=normalize(d); float y=max(v.y,0.);
     for (const s of pool) if (s.visible) { s.userData.life -= dt * 5; s.scale.setScalar(.15 + (1 - s.userData.life) * .5); s.material.opacity = Math.max(0, s.userData.life); if (s.userData.life <= 0) s.visible = false; }
   })(last);
 })();
+
+/* Soldados e armas com formas arredondadas (só visual: hitbox e movimento não mudam) */
+(function () {
+  'use strict';
+  if (typeof part !== 'function' || typeof mergeGeos !== 'function' || typeof soldierGeo !== 'function') return;
+  function rbox(w, h, d, seg) {   // caixa com cantos arredondados
+    const n = seg || 4, g = new THREE.BoxGeometry(w, h, d, n, n, n), r = Math.min(w, h, d) * .45;
+    const p = g.attributes.position, no = g.attributes.normal, v = new THREE.Vector3(), c = new THREE.Vector3(), lim = new THREE.Vector3(w / 2 - r, h / 2 - r, d / 2 - r), neg = lim.clone().negate();
+    for (let i = 0; i < p.count; i++) {
+      v.fromBufferAttribute(p, i); c.copy(v).clamp(neg, lim); v.sub(c).normalize();
+      no.setXYZ(i, v.x, v.y, v.z); v.multiplyScalar(r).add(c); p.setXYZ(i, v.x, v.y, v.z);
+    }
+    return g;
+  }
+  const R = (w, h, d, x, y, z, col, camo) => part(rbox(w, h, d), x, y, z, col, camo);
+  const limb = (a, b, len, x, y, z, camo, col) => part(new THREE.CylinderGeometry(a, b, len, 12, 1), x, y, z, col || 0, camo);
+  const ball = (r, x, y, z, col, camo, sx, sy, sz) => { const g = new THREE.SphereGeometry(r, 14, 10); g.scale(sx || 1, sy || 1, sz || 1); return part(g, x, y, z, col, camo); };
+  const SG = {}, GG = [];
+  window.soldierGeo = function (col) {
+    if (SG[col]) return SG[col];
+    const dk = 0x2c3126, blk = 0x161616, skin = 0xd9a77e, pch = 0x3a3f2e;
+    const U = [R(.42, .54, .25, 0, .28, 0, 0, 1), R(.47, .38, .31, 0, .31, 0, dk), R(.3, .09, .02, 0, .42, -.16, col), R(.3, .09, .02, 0, .42, .16, col),
+      R(.11, .14, .08, -.13, .17, -.17, pch), R(.11, .14, .08, 0, .17, -.17, pch), R(.11, .14, .08, .13, .17, -.17, pch), R(.44, .08, .28, 0, .04, 0, blk), R(.32, .38, .18, 0, .3, .22, pch),
+      limb(.06, .07, .1, 0, .57, 0, 0, skin), ball(.11, 0, .69, 0, skin, 0, 1, 1.15, 1), ball(.022, 0, .675, -.11, skin, 0),
+      ball(.015, -.04, .7, -.103, blk, 0), ball(.015, .04, .7, -.103, blk, 0),
+      ball(.14, 0, .76, .01, 0, 1, 1.02, .72, 1.1), limb(.146, .146, .025, 0, .752, .01, 0, col),
+      ball(.08, -.24, .48, 0, 0, 1), ball(.08, .24, .48, 0, 0, 1)];
+    return SG[col] = {
+      upper: mergeGeos(U),
+      uArm: mergeGeos([limb(.068, .052, .3, 0, -.15, 0, 1), ball(.068, 0, 0, 0, 0, 1), ball(.054, 0, -.3, 0, 0, 1), limb(.07, .066, .05, 0, -.1, 0, 0, col)]),
+      fArm: mergeGeos([limb(.054, .04, .26, 0, -.13, 0, 1), R(.08, .1, .09, 0, -.29, 0, blk)]),
+      thigh: mergeGeos([limb(.1, .072, .45, 0, -.225, 0, 1), ball(.1, 0, 0, 0, 0, 1), ball(.074, 0, -.45, 0, 0, 1), R(.1, .16, .08, .03, -.22, -.08, dk)]),
+      shin: mergeGeos([limb(.072, .056, .4, 0, -.2, 0, 1), R(.11, .12, .07, 0, -.01, -.07, dk), limb(.064, .07, .12, 0, -.38, 0, 0, blk), R(.15, .1, .27, 0, -.43, -.05, blk)])
+    };
+  };
+  if (typeof MODELS !== 'undefined') window.gunGeo3 = i => GG[i] || (GG[i] = mergeGeos(MODELS[i].map(p => part(rbox(p[0], p[1], p[2], 2), p[3], p[4], p[5], p[6], 0))));
+  if (typeof models !== 'undefined') models.forEach(g => g.children.forEach(m => {   // arma em 1ª pessoa
+    const q = m.geometry && m.geometry.type === 'BoxGeometry' && m.geometry.parameters;
+    if (q) m.geometry = rbox(q.width, q.height, q.depth, 3);
+  }));
+})();
