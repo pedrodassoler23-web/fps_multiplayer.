@@ -277,20 +277,22 @@ float ns(vec3 p){ vec3 i=floor(p), f=fract(p); f=f*f*(3.-2.*f);
    "AK-9" por Homie · sketchfab.com/3d-models/ak-9-bb04b9a95cde42d89c360e71742e1b3b
    "9mm Pistol (Low poly Gun)" por Prem Mane · sketchfab.com/3d-models/9mm-pistol-low-poly-gun-7a0b78d873bb4f77af7375b7ccd9dc1d
    "low-poly SIG Sauer MPX" por D_U · sketchfab.com/3d-models/low-poly-sig-sauer-mpx-f463e09df70f4aa39bb896ede6af3cda
-   "Mossberg500 Shotgun low-poly" por AK · sketchfab.com/3d-models/mossberg500-shotgun-low-poly-5ae38a34bfed4c91a3dbe78aaea51790 */
+   "Mossberg500 Shotgun low-poly" por AK · sketchfab.com/3d-models/mossberg500-shotgun-low-poly-5ae38a34bfed4c91a3dbe78aaea51790
+   "Concept soviet sniper rifle low poly" por Brahian SG · sketchfab.com/3d-models/concept-soviet-sniper-rifle-low-poly-50f1113a443b4fc9b23106faccf382e4 */
 (function () {
   'use strict';
   if (typeof models === 'undefined') return;
   const credit = document.createElement('div');
   credit.style.cssText = 'font-size:10px;opacity:.6;text-align:center';
-  credit.textContent = 'Armas 3D: Homie (AK-9), Prem Mane (9mm), D_U (MPX), AK (Mossberg500) · sketchfab.com · CC BY 4.0, modificadas';
+  credit.textContent = 'Armas 3D: Homie (AK-9), Prem Mane (9mm), D_U (MPX), AK (Mossberg500), Brahian SG (sniper) · sketchfab.com · CC BY 4.0, modificadas';
   const msg = document.getElementById('msg'); if (msg) msg.after(credit);
   // i: arma do jogo | k: escala | ry: giro (cano para frente) | g: cabo no modelo | t: cabo no jogo
   const LIST = [
     { i: 0, file: '/pistola.glb', k: 1.9, ry: Math.PI / 2, g: [-.0645, .063, 0], t: [0, -.13, .11] },
     { i: 1, file: '/ak9.glb', k: .24, ry: 0, g: [0, -.01, .43], t: [0, -.11, .09] },
     { i: 2, file: '/smg.glb', k: .1, ry: Math.PI / 2, g: [-1.18, -.76, 0], t: [0, -.1, .11] },
-    { i: 3, file: '/doze.glb', k: .0088, ry: -Math.PI / 2, g: [27.9, -.3, 0], t: [0, -.06, .2] }
+    { i: 3, file: '/doze.glb', k: .0088, ry: -Math.PI / 2, g: [27.9, -.3, 0], t: [0, -.06, .2] },
+    { i: 4, file: '/sniper.glb', k: .07, ry: 0, g: [0, -1.14, -1.53], t: [0, -.105, .11] }
   ];
   const sobra = n => n === 'Low_12' || n === '919_0' || (n.includes('30rnd') && !n.includes('empty'));   // bala e carregador soltos
   function put(c, scene) {
