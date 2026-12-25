@@ -273,28 +273,45 @@ float ns(vec3 p){ vec3 i=floor(p), f=fract(p); f=f*f*(3.-2.*f);
   window.poseOther = function (g, dt, t) { po(g, dt, t); try { if (!g.userData.glb) attach(g, g.userData.col); if (g.userData.glb && g.visible) pose(g); } catch (e) { console.warn(e); } };
 })();
 
-/* Fuzil 3D: "AK-9" por Homie (sketchfab.com/nurbolnygmanov), licença CC BY 4.0, sketchfab.com/3d-models/ak-9-bb04b9a95cde42d89c360e71742e1b3b. Modificado. */
+/* Armas 3D (licença CC BY 4.0, modificadas):
+   "AK-9" por Homie · sketchfab.com/3d-models/ak-9-bb04b9a95cde42d89c360e71742e1b3b
+   "9mm Pistol (Low poly Gun)" por Prem Mane · sketchfab.com/3d-models/9mm-pistol-low-poly-gun-7a0b78d873bb4f77af7375b7ccd9dc1d
+   "low-poly SIG Sauer MPX" por D_U · sketchfab.com/3d-models/low-poly-sig-sauer-mpx-f463e09df70f4aa39bb896ede6af3cda
+   "Mossberg500 Shotgun low-poly" por AK · sketchfab.com/3d-models/mossberg500-shotgun-low-poly-5ae38a34bfed4c91a3dbe78aaea51790 */
 (function () {
   'use strict';
   if (typeof models === 'undefined') return;
   const credit = document.createElement('div');
   credit.style.cssText = 'font-size:10px;opacity:.6;text-align:center';
-  credit.textContent = 'Fuzil AK-9: Homie (sketchfab.com/nurbolnygmanov), CC BY 4.0, modificado';
+  credit.textContent = 'Armas 3D: Homie (AK-9), Prem Mane (9mm), D_U (MPX), AK (Mossberg500) · sketchfab.com · CC BY 4.0, modificadas';
   const msg = document.getElementById('msg'); if (msg) msg.after(credit);
+  // i: arma do jogo | k: escala | ry: giro (cano para frente) | g: cabo no modelo | t: cabo no jogo
+  const LIST = [
+    { i: 0, file: '/pistola.glb', k: 1.9, ry: Math.PI / 2, g: [-.0645, .063, 0], t: [0, -.13, .11] },
+    { i: 1, file: '/ak9.glb', k: .24, ry: 0, g: [0, -.01, .43], t: [0, -.11, .09] },
+    { i: 2, file: '/smg.glb', k: .1, ry: Math.PI / 2, g: [-1.18, -.76, 0], t: [0, -.1, .11] },
+    { i: 3, file: '/doze.glb', k: .0088, ry: -Math.PI / 2, g: [27.9, -.3, 0], t: [0, -.06, .2] }
+  ];
+  const sobra = n => n === 'Low_12' || n === '919_0' || (n.includes('30rnd') && !n.includes('empty'));   // bala e carregador soltos
+  function put(c, scene) {
+    scene.traverse(o => {
+      if (sobra(o.name)) o.visible = false;
+      if (!o.isMesh) return;
+      const src = o.material, map = src.map; if (map) { map.encoding = THREE.LinearEncoding; map.needsUpdate = true; }
+      const color = map ? new THREE.Color(1.3, 1.3, 1.3) : src.color.clone().convertLinearToSRGB();
+      o.material = new THREE.MeshLambertMaterial({ map, color }); o.frustumCulled = false;
+    });
+    const gun = new THREE.Group(); gun.add(scene); gun.rotation.y = c.ry; gun.scale.setScalar(c.k);
+    const grip = new THREE.Vector3(...c.g).multiplyScalar(c.k).applyAxisAngle(new THREE.Vector3(0, 1, 0), c.ry);
+    gun.position.set(...c.t).sub(grip);
+    models[c.i].children.forEach(m => { if (m.userData.proc) m.visible = false; });
+    models[c.i].add(gun);
+  }
   let tries = 0;
   const wait = setInterval(() => {   // o carregador é baixado pelo bloco do soldado
     if (++tries > 100) return clearInterval(wait);
     if (!THREE.GLTFLoader) return; clearInterval(wait);
-    new THREE.GLTFLoader().load('/ak9.glb', g => {
-      const gun = g.scene, k = .24;
-      gun.traverse(o => {
-        if (!o.isMesh) return;
-        const map = o.material.map; if (map) { map.encoding = THREE.LinearEncoding; map.needsUpdate = true; }
-        o.material = new THREE.MeshLambertMaterial({ map, color: new THREE.Color(1.3, 1.3, 1.3) }); o.frustumCulled = false;
-      });
-      gun.scale.setScalar(k); gun.position.set(0, -.11 + .01 * k, .09 - .43 * k);   // cabo do modelo na mão
-      models[1].children.forEach(m => { if (m.userData.proc) m.visible = false; });
-      models[1].add(gun);
-    }, undefined, e => console.warn('ak9.glb não carregou, usando o fuzil simples', e));
+    const L = new THREE.GLTFLoader();
+    LIST.forEach(c => L.load(c.file, g => { try { put(c, g.scene); } catch (e) { console.warn(e); } }, undefined, e => console.warn(c.file + ' não carregou', e)));
   }, 200);
 })();
