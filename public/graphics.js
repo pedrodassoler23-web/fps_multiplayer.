@@ -317,3 +317,117 @@ float ns(vec3 p){ vec3 i=floor(p), f=fract(p); f=f*f*(3.-2.*f);
     LIST.forEach(c => L.load(c.file, g => { try { put(c, g.scene); } catch (e) { console.warn(e); } }, undefined, e => console.warn(c.file + ' não carregou', e)));
   }, 200);
 })();
+
+/* Mapa: sujeira nas paredes, variação no chão, acabamento no topo e pedras/mato. Só visual, sem colisão. */
+(function () {
+  'use strict';
+  if (typeof MATS === 'undefined' || typeof staticMeshes === 'undefined') return;
+  const done = new WeakSet(), extras = []; let seen = null;
+  function weather(m, isGround) {
+    if (!m || done.has(m)) return; done.add(m);
+    m.onBeforeCompile = sh => {
+      sh.vertexShader = 'varying vec3 wP;\n' + sh.vertexShader.replace('#include <begin_vertex>', '#include <begin_vertex>\n wP = (modelMatrix * vec4(position,1.)).xyz;');
+      sh.fragmentShader = `varying vec3 wP;
+float mh(vec2 p){ return fract(sin(dot(p,vec2(12.9,78.2)))*43758.5); }
+float mn(vec2 p){ vec2 i=floor(p), f=fract(p); f=f*f*(3.-2.*f); return mix(mix(mh(i),mh(i+vec2(1,0)),f.x), mix(mh(i+vec2(0,1)),mh(i+1.),f.x), f.y); }
+` + sh.fragmentShader.replace('#include <map_fragment>', `#include <map_fragment>
+ vec2 q = vec2(wP.x + wP.y*.7, wP.z + wP.y*.4);
+ diffuseColor.rgb *= .78 + .3*mn(q*.23) + .14*mn(q*1.7);
+ ${isGround ? 'diffuseColor.rgb = mix(diffuseColor.rgb, diffuseColor.rgb*vec3(.72,.62,.48), smoothstep(.5,.75,mn(wP.xz*.09)));'
+      : 'diffuseColor.rgb *= mix(.55, 1., smoothstep(0., 1.3, wP.y + mn(q*2.5)*.5 - .25));'}`);
+    };
+    m.customProgramCacheKey = () => isGround ? 'chao' : 'parede'; m.needsUpdate = true;
+  }
+  function inst(geo, color, list) {
+    if (!list.length) return;
+    const me = new THREE.InstancedMesh(geo, new THREE.MeshLambertMaterial({ color }), list.length), o = new THREE.Object3D();
+    list.forEach((p, i) => { o.position.set(p[0], p[1], p[2]); o.scale.set(p[3], p[4], p[5]); o.rotation.y = p[6] || 0; o.updateMatrix(); me.setMatrixAt(i, o.matrix); });
+    me.frustumCulled = false; me.receiveShadow = true; scene.add(me); extras.push(me);
+  }
+  function decorate() {
+    extras.splice(0).forEach(m => { scene.remove(m); m.geometry.dispose(); m.material.dispose(); });
+    const caps = boxes.filter(b => b[6] >= 1 && b[6] <= 3 && b[4] >= 2.5).map(b => [b[0], b[1] + b[4] / 2 + .06, b[2], b[3] + .22, .16, b[5] + .22]);
+    inst(new THREE.BoxGeometry(1, 1, 1), 0x6d675c, caps);
+    if (CFG.gfx === 'low') return;
+    let s = 11; const r = () => (s = (s * 16807) % 2147483647) / 2147483647, rocks = [], grass = [];
+    const free = (x, z) => !boxes.some(b => b[1] - b[4] / 2 < .5 && Math.abs(x - b[0]) < b[3] / 2 + .3 && Math.abs(z - b[2]) < b[5] / 2 + .3);
+    for (let i = 0; i < 900; i++) {
+      const x = (r() - .5) * 2 * LIM, z = (r() - .5) * 2 * LIM, k = .04 + r() * .09; if (!free(x, z)) continue;
+      if (i < 250) rocks.push([x, k * .3, z, k, k * .6, k, r() * 6]);
+      else for (let j = 0; j < 3; j++) grass.push([x + r() * .25, .09, z + r() * .25, 1, .6 + r(), 1, r() * 6]);
+    }
+    inst(new THREE.DodecahedronGeometry(1), 0x77736a, rocks);
+    if (!/sand/.test(THEME.ground)) inst(new THREE.ConeGeometry(.035, .22, 3), 0x5a7a34, grass);
+  }
+  let gfx = null;
+  setInterval(() => {
+    Object.values(MATS).forEach(m => weather(m, false));
+    if (ground) weather(ground.material, true);
+    if (staticMeshes.length && (seen !== boxes || gfx !== CFG.gfx)) { seen = boxes; gfx = CFG.gfx; try { decorate(); } catch (e) { console.warn(e); } }
+  }, 1000);
+})();
+
+/* Objetos 3D (CC BY 4.0, modificados) e texturas de chão (ambientCG, CC0). Colisões continuam as do maps.js.
+   "Barrel & Crate" DJMaesen · sketchfab.com/3d-models/barrel-crate-ed9f90ec662b4b3c972b4567899b8293
+   "Concrete Barrier" 3dsofsan · sketchfab.com/3d-models/concrete-barrier-c25d5825dc544c77866ce4853554fc93
+   "Car wreck low-poly" vinrax · sketchfab.com/3d-models/car-wreck-low-poly-87cbb2ec7a994c2a9e7bd7a62f1f7ff3 */
+(function () {
+  'use strict';
+  if (typeof buildStatic !== 'function') return;
+  let A = null; const chao = {};
+  const credit = document.createElement('div');
+  credit.style.cssText = 'font-size:10px;opacity:.6;text-align:center';
+  credit.textContent = 'Objetos 3D: DJMaesen, 3dsofsan, vinrax · sketchfab.com · CC BY 4.0, modificados';
+  const msg = document.getElementById('msg'); if (msg) msg.after(credit);
+  const texture = (src, flip) => { const t = new THREE.Texture(), i = new Image(); t.flipY = flip; i.onload = () => { t.image = i; t.needsUpdate = true; }; i.src = src; return t; };
+
+  fetch('/objetos.json').then(r => { if (!r.ok) throw new Error(r.status); return r.json(); }).then(j => {
+    A = {};
+    for (const k of ['caixa', 'barril', 'barreira', 'carro']) {
+      const g = new THREE.BufferGeometry();
+      g.setAttribute('position', new THREE.Float32BufferAttribute(j[k].p, 3)); g.setAttribute('uv', new THREE.Float32BufferAttribute(j[k].u, 2)); g.computeVertexNormals();
+      A[k] = { g, m: new THREE.MeshLambertMaterial({ map: texture(j[k].t, false), color: new THREE.Color(1.25, 1.25, 1.25), side: THREE.DoubleSide }) };
+    }
+    for (const k in j.chao) { const t = chao[k] = texture(j.chao[k], true); t.wrapS = t.wrapT = THREE.RepeatWrapping; t.anisotropy = 4; }
+  }).catch(e => console.warn('objetos.json não carregou, mapa simples', e));
+
+  const original = window.buildStatic;
+  window.buildStatic = function (list) {
+    if (!A) return original(list);
+    const put = { caixa: [], barril: [], barreira: [], carro: [] }, rest = [];
+    const cars = list.filter(b => b[6] === 6 && Math.abs(b[3] - 4.4) < .1);
+    const onCar = b => cars.some(c => Math.abs(b[0] - c[0]) < 2.3 && Math.abs(b[2] - c[2]) < 1.5);
+    // preenche a caixa de colisão com cópias do modelo, sem esticar demais: [x, y base, z, larg, alt, prof, giro]
+    function fill(kind, b, step) {
+      const [x, y, z, w, h, d] = b, nx = Math.max(1, Math.round(w / step)), nz = Math.max(1, Math.round(d / step)), ny = Math.max(1, Math.round(h / step));
+      for (let i = 0; i < nx; i++) for (let k = 0; k < nz; k++) for (let n = 0; n < ny; n++)
+        put[kind].push([x - w / 2 + (i + .5) * w / nx, y - h / 2 + n * h / ny, z - d / 2 + (k + .5) * d / nz, w / nx, h / ny, d / nz, 0]);
+    }
+    for (const b of list) {
+      const [x, y, z, w, h, d, t] = b;
+      if (t === 6 && cars.includes(b)) put.carro.push([x, 0, z, w, 1.8, d + .2, 0]);
+      else if ((t === 6 && Math.abs(w - 2.2) < .1) || (t === 10 && onCar(b))) continue;   // teto e rodas antigas do carro
+      else if (t === 0 && Math.max(w, d, h) <= 3.2) fill('caixa', b, Math.min(w, d, h));
+      else if (t === 16 && Math.abs(w - d) < .1 && w <= 4) put.barril.push([x, y - h / 2, z, w, h, d, 0]);
+      else if (t === 1 && h <= 1.3 && y - h / 2 < .1 && Math.min(w, d) <= 1) {   // muretas viram barreiras de concreto
+        const alongX = w >= d, len = alongX ? w : d, n = Math.max(1, Math.round(len / 2.2));
+        for (let i = 0; i < n; i++) { const o = -len / 2 + (i + .5) * len / n; put.barreira.push([alongX ? x + o : x, 0, alongX ? z : z + o, len / n, h, alongX ? d : w, alongX ? 0 : Math.PI / 2]); }
+      } else rest.push(b);
+    }
+    original(rest);
+    const o = new THREE.Object3D();
+    for (const k in put) {
+      if (!put[k].length) continue;
+      const me = new THREE.InstancedMesh(A[k].g, A[k].m, put[k].length);
+      put[k].forEach((p, i) => { o.position.set(p[0], p[1], p[2]); o.rotation.y = p[6]; o.scale.set(p[3], p[4], p[5]); o.updateMatrix(); me.setMatrixAt(i, o.matrix); });
+      me.frustumCulled = false; me.castShadow = me.receiveShadow = true; scene.add(me); staticMeshes.push(me);
+    }
+  };
+
+  setInterval(() => {   // troca a textura do chão conforme o mapa
+    if (!ground || !chao[THEME.ground]) return;
+    const t = chao[THEME.ground]; if (ground.material.map === t) return;
+    const rep = (LIM * 2 + 320) / (THEME.ground === 'asph' ? 8 : 4); t.repeat.set(rep, rep);
+    ground.material.map = t; ground.material.needsUpdate = true;
+  }, 500);
+})();
