@@ -123,9 +123,25 @@ void main(){ vec3 v=normalize(d); float y=max(v.y,0.);
     else { g = new THREE.BoxGeometry(p[0], p[1], p[2]); if (p[9]) g.rotateX(p[9]); }
     return g;
   };
+  // texturas desenhadas por código: metal riscado, madeira com veios e polímero granulado
+  function tex(kind) {
+    const c = document.createElement('canvas'); c.width = c.height = 128; const x = c.getContext('2d'), R = Math.random;
+    x.fillStyle = '#b4b4b4'; x.fillRect(0, 0, 128, 128);
+    const line = (y, a, v, len, h) => { x.fillStyle = `rgba(${v},${v},${v},${a})`; x.fillRect(R() * 128 - len / 2, y, len, h); };
+    if (kind === 'madeira') for (let i = 0; i < 90; i++) line(R() * 128, .2 + R() * .35, R() > .3 ? 60 : 240, 80 + R() * 150, 1 + R() * 3);
+    else if (kind === 'metal') { for (let i = 0; i < 700; i++) line(R() * 128, .2, R() > .5 ? 255 : 90, 6 + R() * 30, 1); for (let i = 0; i < 25; i++) line(R() * 128, .8, 255, 3 + R() * 14, 1); }
+    else for (let i = 0; i < 1400; i++) { x.fillStyle = R() > .5 ? '#e0e0e0' : '#808080'; x.fillRect(R() * 128, R() * 128, 2, 2); }
+    return new THREE.CanvasTexture(c);
+  }
+  const TX = { madeira: tex('madeira'), metal: tex('metal'), polimero: tex('polimero') }, MT = {};
+  function texMat(col, shiny) {
+    if (col === 0xff3020) return new THREE.MeshBasicMaterial({ color: col });
+    const kind = col === W ? 'madeira' : shiny ? 'metal' : 'polimero';
+    return MT[col + kind] || (MT[col + kind] = new THREE.MeshLambertMaterial({ color: new THREE.Color(col).multiplyScalar(1.35), map: TX[kind] }));
+  }
   models.forEach((grp, i) => {
     grp.children.slice(0, MODELS[i].length).forEach(m => grp.remove(m));   // mantém mão e braço
-    NEW[i].forEach(p => { const m = new THREE.Mesh(geo(p), gunMat(p[6], p[7])); m.position.set(p[3], p[4], p[5]); grp.add(m); });
+    NEW[i].forEach(p => { const m = new THREE.Mesh(geo(p), texMat(p[6], p[7])); m.position.set(p[3], p[4], p[5]); m.userData.proc = 1; grp.add(m); });
   });
   const cache = [];
   window.gunGeo3 = i => cache[i] || (cache[i] = mergeGeos(NEW[i].map(p => part(geo(p), p[3], p[4], p[5], p[6], 0))));
@@ -255,4 +271,30 @@ float ns(vec3 p){ vec3 i=floor(p), f=fract(p); f=f*f*(3.-2.*f);
   const make = window.makeSoldier, po = window.poseOther;
   window.makeSoldier = function (col, name) { const g = make(col, name); g.userData.col = col; try { attach(g, col); } catch (e) { console.warn(e); } return g; };
   window.poseOther = function (g, dt, t) { po(g, dt, t); try { if (!g.userData.glb) attach(g, g.userData.col); if (g.userData.glb && g.visible) pose(g); } catch (e) { console.warn(e); } };
+})();
+
+/* Fuzil 3D: "AK-9" por Homie (sketchfab.com/nurbolnygmanov), licença CC BY 4.0, sketchfab.com/3d-models/ak-9-bb04b9a95cde42d89c360e71742e1b3b. Modificado. */
+(function () {
+  'use strict';
+  if (typeof models === 'undefined') return;
+  const credit = document.createElement('div');
+  credit.style.cssText = 'font-size:10px;opacity:.6;text-align:center';
+  credit.textContent = 'Fuzil AK-9: Homie (sketchfab.com/nurbolnygmanov), CC BY 4.0, modificado';
+  const msg = document.getElementById('msg'); if (msg) msg.after(credit);
+  let tries = 0;
+  const wait = setInterval(() => {   // o carregador é baixado pelo bloco do soldado
+    if (++tries > 100) return clearInterval(wait);
+    if (!THREE.GLTFLoader) return; clearInterval(wait);
+    new THREE.GLTFLoader().load('/ak9.glb', g => {
+      const gun = g.scene, k = .24;
+      gun.traverse(o => {
+        if (!o.isMesh) return;
+        const map = o.material.map; if (map) { map.encoding = THREE.LinearEncoding; map.needsUpdate = true; }
+        o.material = new THREE.MeshLambertMaterial({ map, color: new THREE.Color(1.3, 1.3, 1.3) }); o.frustumCulled = false;
+      });
+      gun.scale.setScalar(k); gun.position.set(0, -.11 + .01 * k, .09 - .43 * k);   // cabo do modelo na mão
+      models[1].children.forEach(m => { if (m.userData.proc) m.visible = false; });
+      models[1].add(gun);
+    }, undefined, e => console.warn('ak9.glb não carregou, usando o fuzil simples', e));
+  }, 200);
 })();
