@@ -518,7 +518,7 @@ sock.on('snap', s => {
   const ids = {};
   for (const p of s) {
     ids[p.id] = 1; if (p.id === myId) { hp = p.hp; continue; }
-    const g = getOther(p), u = g.userData; u.tx = p.x; u.ty = p.y; u.tz = p.z; g.rotation.y = p.r; u.tpitch = p.pt || 0; u.crouch = p.c; u.reloading = p.rl; u.hp = p.hp; if (typeof p.w === 'number' && p.w !== u.w) setW3(g, p.w);
+    const g = getOther(p), u = g.userData; u.tx = p.x; u.ty = p.y; u.tz = p.z; u.tr = p.r; u.tpitch = p.pt || 0; u.crouch = p.c; u.reloading = p.rl; u.hp = p.hp; if (typeof p.w === 'number' && p.w !== u.w) setW3(g, p.w);
   }
   for (const id in others) if (!ids[id]) removeOther(id);
   let a = 0, b = 0; const list = [...s].sort((x, y) => y.k - x.k).map(p => { if (p.t === 0) a += p.k; else if (p.t === 1) b += p.k; return `<div style="color:#${teamCol(p.t).toString(16).padStart(6, '0')}">${p.n}${p.id === myId ? ' (você)' : ''} ${p.k}/${p.d}</div>`; }).join('');
@@ -612,6 +612,7 @@ function collide() {
     if (Math.abs(dx) < hx && Math.abs(dz) < hz) { if (hx - Math.abs(dx) < hz - Math.abs(dz)) P.x = b[0] + Math.sign(dx || 1) * hx; else P.z = b[2] + Math.sign(dz || 1) * hz; }
   }
 }
+const VEL = { x: 0, z: 0 };   // velocidade do jogador (aceleração e frenagem suaves)
 let last = performance.now(), sendT = 0, fpsN = 0, fpsT = 0;
 function loop(now) {
   requestAnimationFrame(loop); const dt = Math.min((now - last) / 1000, .05); last = now; const tt = now / 1000;
@@ -619,12 +620,14 @@ function loop(now) {
   if (inRoom && !dead) {
     let ax = paused ? 0 : jx, ay = paused ? 0 : jy; if (!paused) { if (keys.KeyA) ax -= 1; if (keys.KeyD) ax += 1; if (keys.KeyW) ay -= 1; if (keys.KeyS) ay += 1; }
     const m = Math.hypot(ax, ay); if (m > 1) { ax /= m; ay /= m; } moving = m > .1; spdF = Math.min(1, m);
-    const s = 6 * dt * (crouch ? .5 : 1), c = Math.cos(P.yaw), sn = Math.sin(P.yaw);
-    P.x += (c * ax + sn * ay) * s; P.z += (-sn * ax + c * ay) * s; P.x = Math.max(-LIM, Math.min(LIM, P.x)); P.z = Math.max(-LIM, Math.min(LIM, P.z)); collide();
+    const s = 6 * (crouch ? .5 : 1), c = Math.cos(P.yaw), sn = Math.sin(P.yaw), k = 1 - Math.exp(-(P.y <= groundH() + .05 ? 14 : 4) * dt);
+    VEL.x += ((c * ax + sn * ay) * s - VEL.x) * k; VEL.z += ((-sn * ax + c * ay) * s - VEL.z) * k;
+    P.x += VEL.x * dt; P.z += VEL.z * dt; P.x = Math.max(-LIM, Math.min(LIM, P.x)); P.z = Math.max(-LIM, Math.min(LIM, P.z)); collide();
     P.vy -= 20 * dt; P.y += P.vy * dt; const g = groundH(); if (P.y < g) { P.y = g; P.vy = 0; }
     if (firing) shoot();
     sendT += dt; if (sendT > .05) { sendT = 0; sock.emit('state', { x: P.x, y: P.y, z: P.z, yaw: P.yaw, pitch: P.pitch, c: crouch ? 1 : 0, w: cur, rl: reloading ? 1 : 0 }); }
   }
+  else VEL.x = VEL.z = 0;
   if (dead) { const left = Math.max(0, 3 - (now - deadAt) / 1000); $('dsec').textContent = 'Reaparecendo em ' + Math.ceil(left) + 's'; if (zoomed) setZoom(false); }
   runF = lerp(runF, spdF, dt * 8);
   const tf = zoomed ? W().zoom : 75; if (cam.fov !== tf) { cam.fov = Math.abs(cam.fov - tf) < .1 ? tf : cam.fov + (tf - cam.fov) * .3; cam.updateProjectionMatrix(); }
@@ -640,7 +643,7 @@ function loop(now) {
   const dOff = dead ? Math.max(-1.1, -((now - deadAt) / 700)) : 0, roll = dead ? Math.min(.6, (now - deadAt) / 900) : 0;
   cam.position.set(P.x, camY + eyeH + dOff, P.z); cam.rotation.set(P.pitch, P.yaw, roll); if (sky) sky.position.copy(cam.position);
   if (Q.shadow) { sun.position.set(P.x + 15, 25, P.z + 8); sun.target.position.set(P.x, 0, P.z); sun.target.updateMatrixWorld(); }
-  for (const id in others) { const g = others[id], u = g.userData; g.position.x += (u.tx - g.position.x) * .3; g.position.z += (u.tz - g.position.z) * .3; g.position.y += ((u.ty || 0) - g.position.y) * .3; poseOther(g, dt, tt); }
+  for (const id in others) { const g = others[id], u = g.userData; const k = Math.hypot(u.tx - g.position.x, u.tz - g.position.z) > 4 ? 1 : 1 - Math.exp(-16 * dt); g.position.x += (u.tx - g.position.x) * k; g.position.z += (u.tz - g.position.z) * k; g.position.y += ((u.ty || 0) - g.position.y) * k; if (u.tr !== undefined) g.rotation.y += Math.atan2(Math.sin(u.tr - g.rotation.y), Math.cos(u.tr - g.rotation.y)) * k; poseOther(g, dt, tt); }
   updFx(dt); updFires(tt);
   renderer.render(scene, cam);
   fpsN++; fpsT += dt; if (fpsT >= .5) { if (CFG.fps) $('fps').textContent = Math.round(fpsN / fpsT) + ' FPS'; fpsN = 0; fpsT = 0; }
